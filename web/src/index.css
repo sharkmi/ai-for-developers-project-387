@@ -386,6 +386,20 @@ h2 {
   color: #4b5563;
 }
 
+.booking-comment {
+  margin: 0.35rem 0;
+}
+
+.booking-comment-label {
+  color: #6b7280;
+  font-size: 0.85rem;
+}
+
+.booking-comment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .booking-type {
   font-weight: 700;
 }

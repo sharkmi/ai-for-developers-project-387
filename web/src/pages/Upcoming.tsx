@@ -40,16 +40,27 @@ export default function Upcoming() {
         <p className="hint">Пока нет записей на звонок.</p>
       ) : (
         <ul className="bookings">
-          {bookings.map((b) => (
-            <li key={b.id} className="card booking">
-              <p className="booking-type">{b.meetingType.title}</p>
-              <p className="booking-status">{STATUS_LABELS[b.status]}</p>
-              <p className="booking-name">{b.guestName}</p>
-              <p className="booking-email">{b.guestEmail}</p>
-              <p>Слот: {formatDateTime(b.start)}</p>
-              <p className="booking-created">Создано: {formatDateTime(b.createdAt)}</p>
-            </li>
-          ))}
+          {bookings.map((b) => {
+            // Комментарий Гостя — обычный текст; пустой и пробельный не
+            // добавляет в карточку подпись и пустой блок.
+            const comment = b.comment.trim()
+            return (
+              <li key={b.id} className="card booking">
+                <p className="booking-type">{b.meetingType.title}</p>
+                <p className="booking-status">{STATUS_LABELS[b.status]}</p>
+                <p className="booking-name">{b.guestName}</p>
+                <p className="booking-email">{b.guestEmail}</p>
+                {comment && (
+                  <div className="booking-comment">
+                    <p className="booking-comment-label">Комментарий</p>
+                    <p className="booking-comment-text">{comment}</p>
+                  </div>
+                )}
+                <p>Слот: {formatDateTime(b.start)}</p>
+                <p className="booking-created">Создано: {formatDateTime(b.createdAt)}</p>
+              </li>
+            )
+          })}
         </ul>
       )}
     </section>

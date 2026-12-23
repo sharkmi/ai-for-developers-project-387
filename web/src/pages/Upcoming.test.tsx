@@ -80,6 +80,44 @@ describe('Upcoming', () => {
     expect(screen.getByText('Завершена')).toBeDefined()
   })
 
+  it('показывает Комментарий Гостя с подписью у предстоящей и завершённой Брони', async () => {
+    mockFetch({
+      bookings: [
+        { ...upcomingBooking, comment: 'Обсуждение договора' },
+        { ...completedBooking, comment: 'Итоги интервью' },
+      ],
+    })
+    render(<Upcoming />)
+
+    expect(await screen.findAllByText('Комментарий')).toHaveLength(2)
+    expect(screen.getByText('Обсуждение договора')).toBeDefined()
+    expect(screen.getByText('Итоги интервью')).toBeDefined()
+  })
+
+  it('сохраняет переносы строк и выводит разметку как обычный текст', async () => {
+    const comment = 'Обсуждение договора\nУточнить детали <b>важно</b>'
+    mockFetch({ bookings: [{ ...upcomingBooking, comment }] })
+    const { container } = render(<Upcoming />)
+
+    const commentText = await screen.findByText(/Обсуждение договора/)
+    expect(commentText.textContent).toBe(comment)
+    expect(container.querySelector('b')).toBeNull()
+  })
+
+  it('не показывает пустой и пробельный Комментарий', async () => {
+    mockFetch({
+      bookings: [
+        { ...upcomingBooking, comment: '' },
+        { ...completedBooking, comment: '   \n\t  ' },
+      ],
+    })
+    render(<Upcoming />)
+
+    expect(await screen.findByText('Знакомство')).toBeDefined()
+    expect(screen.getByText('Глубокое интервью')).toBeDefined()
+    expect(screen.queryByText('Комментарий')).toBeNull()
+  })
+
   it('сообщает, если записей ещё нет', async () => {
     mockFetch({ bookings: [] })
     render(<Upcoming />)
