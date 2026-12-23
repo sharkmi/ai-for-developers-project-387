@@ -106,8 +106,12 @@ jobs:
             printf '%s\n' "Выведи только итоговый текст ревью (markdown), без пояснений о своих действиях."
           } > "$prompt_file"
           opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$prompt_file")" > "$OUTPUT_JSON"
-          # Итоговый текст — последний элемент с type: "text".
-          jq -r '[.. | objects | select(.type? == "text") | .text? | select(type == "string")] | last // empty' "$OUTPUT_JSON" > "$REVIEW_FILE" || true
+          # Вывод — JSONL (по событию на строку): step_start, tool-события и
+          # текстовые части. Итоговый текст ревью — последнее текстовое событие.
+          # slurp (-s) собирает события в массив, чтобы взять именно последний
+          # текст, а не склеивать все текстовые события (иначе в комментарий
+          # попадают вывод git log/diff и результаты инструментов).
+          jq -rs '[.[] | select((.part.type? == "text") or (.type? == "text")) | (.part.text // .text)] | last // empty' "$OUTPUT_JSON" 2>/dev/null > "$REVIEW_FILE" || true
 
       - name: Publish the review
         env:
