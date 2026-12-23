@@ -138,3 +138,31 @@ test('негативный сценарий: Комментарий из одн�
   await expect(card.getByText('Комментарий')).toHaveCount(0)
   await expect(card.locator('.booking-comment')).toHaveCount(0)
 })
+
+test('граничный случай: длинный Комментарий без пробелов не ломает карточку', async ({
+  page,
+}) => {
+  const title = `Знакомство ${uniqueSuffix()}`
+  await createMeetingType(page, title)
+
+  // Длинная строка без пробелов: без переноса длинных строк она вышла бы за
+  // пределы карточки и списка.
+  const longComment = `https://example.com/${'a'.repeat(240)}`
+  await bookSlot(page, {
+    typeTitle: title,
+    name: 'Ольга',
+    email: 'olga@example.com',
+    comment: longComment,
+  })
+
+  await openUpcoming(page)
+  const card = page.locator('li.booking', { hasText: title })
+  await expect(card.getByText('Комментарий', { exact: true })).toBeVisible()
+
+  const commentText = card.locator('.booking-comment-text')
+  await expect(commentText).toBeVisible()
+  await expect(commentText).toHaveCSS('overflow-wrap', 'anywhere')
+  expect(await commentText.textContent()).toBe(longComment)
+  // Карточка не расширяется за пределы списка из-за длинного Комментария.
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
