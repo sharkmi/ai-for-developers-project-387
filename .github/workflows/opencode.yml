@@ -28,7 +28,8 @@ jobs:
        contains(github.event.comment.body, '/opencode'))
     runs-on: ubuntu-latest
     # Зависшая джоба без лимита работает до умолчания GitHub — шести часов.
-    timeout-minutes: 15
+    # 30 минут — с запасом на implement-spec (код + тесты + make check + PR).
+    timeout-minutes: 30
     # Агент публикует комментарии и issue через GITHUB_TOKEN (события от него не
     # запускают воркфлоу — агент не отвечает на себя); ветку и PR он отправляет
     # токеном AGENT_GITHUB_TOKEN, поэтому правка кода и PR тоже в правах задания.

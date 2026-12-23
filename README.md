@@ -119,8 +119,8 @@ OpenCode: он запускается в GitHub Actions и отвечает на
   него не запускают воркфлоу — агент не отвечает на себя); ветка и pull request
   идут через fine-grained токен `AGENT_GITHUB_TOKEN` (права только на Contents
   и Pull requests), поэтому на PR агента автоматически запускается CI.
-- **Ограничения:** `timeout-minutes: 15` у задания, параллельные запуски
-  ограничены по номеру issue или PR (`concurrency`).
+- **Ограничения:** `timeout-minutes: 30` у задания (с запасом на implement-spec),
+  параллельные запуски ограничены по номеру issue или PR (`concurrency`).
 - **Где смотреть результаты:** комментарии в issue и pull request, логи прогонов
   — Actions → opencode.
 
