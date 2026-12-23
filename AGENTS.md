@@ -195,6 +195,13 @@ Cal.com настраивается работа ИИ-агентов в GitHub (i
 
 - `.github/workflows/hexlet-check.yml` запускается на каждый push в любую ветку:
   не удаляйте и не правьте его, не переименовывайте репозиторий.
+- `.github/workflows/opencode.yml` — агент OpenCode в GitHub Actions: отвечает
+  на команды `/oc` и `/opencode` в комментариях к issue и PR. Описание события,
+  модели и команд вызова — в README; на раннере агент не задаёт вопросов,
+  ветки и PR отправляет токеном `AGENT_GITHUB_TOKEN`.
+- `opencode.json` — проектная конфигурация OpenCode: Render MCP и правило
+  `external_directory` (файловым инструментам вне репозитория доступ запрещён,
+  разрешены только `~/.agents/skills/*`, откуда грузятся скиллы).
 - `.agents/skills/` — скиллы из `mattpocock/skills`, закреплённые `skills-lock.json`;
   вручную не редактируются.
 - `bookings.db` в корне — локальная база разработки, в git не коммитится (`*.db`

@@ -1,0 +1,106 @@
+# Агент-воркфлоу: вызов OpenCode CLI по команде в комментарии к issue или PR.
+# Описание (события, модель, команды вызова, где смотреть результаты) — в README.md.
+name: opencode
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+# Параллельные запуски ограничены по номеру issue или PR: новая команда на том же
+# объекте отменяет предыдущий прогон, чтобы один объект не обрабатывался дважды.
+concurrency:
+  group: opencode-${{ github.event_name == 'pull_request_review_comment' && github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  opencode:
+    # Репозиторий публичный: комментировать issue может кто угодно, а вызов агента
+    # тратит наши токены. Поэтому к проверке команды добавлена проверка автора:
+    # вызывать агента может только список доверенных логинов, комментарии ботов
+    # (включая собственные сообщения агента) игнорируются. Набор команд задаётся
+    # здесь же: /oc и /opencode в тексте комментария.
+    if: >-
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJson('["sharkmi"]'), github.event.comment.user.login) &&
+      (contains(github.event.comment.body, '/oc') ||
+       contains(github.event.comment.body, '/opencode'))
+    runs-on: ubuntu-latest
+    # Зависшая джоба без лимита работает до умолчания GitHub — шести часов.
+    timeout-minutes: 15
+    # Агент публикует комментарии и issue через GITHUB_TOKEN (события от него не
+    # запускают воркфлоу — агент не отвечает на себя); ветку и PR он отправляет
+    # токеном AGENT_GITHUB_TOKEN, поэтому правка кода и PR тоже в правах задания.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Ветка и PR идут токеном агента: только так на PR агента автоматически
+          # запускаются CI и авторевью.
+          token: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+
+      - name: Install OpenCode CLI
+        # Версия закреплена: без закрепления любой выпуск OpenCode меняет
+        # поведение у всего потока сразу.
+        run: npm install --global @opencode/cli@2.5.1
+
+      - name: Install skills
+        # Скиллы первого проекта ставятся в ~/.agents/skills — OpenCode 2
+        # загружает их по имени. Настройки трекера (docs/agents/) и правила
+        # (AGENTS.md) сохраняются вместе с кодом.
+        run: npx --yes skills@latest add mattpocock/skills --skill '*' --agent opencode --global --yes
+
+      - name: Run the agent
+        env:
+          # Комментарии и issue агент публикует через GITHUB_TOKEN: команды gh,
+          # которыми скиллы публикуют спецификацию и тикеты, идут через него же.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # На раннере некому ответить на вопрос агента — запрещаем вопросы.
+          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}'
+          # Ветка и PR: агент пушит этим токеном и создаёт PR командой
+          # GH_TOKEN="$AGENT_GITHUB_TOKEN" gh pr create.
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_NUMBER: ${{ github.event_name == 'pull_request_review_comment' && github.event.pull_request.number || github.event.issue.number }}
+          TARGET_TITLE: ${{ github.event_name == 'pull_request_review_comment' && github.event.pull_request.title || github.event.issue.title }}
+          TARGET_KIND: ${{ github.event_name == 'pull_request_review_comment' && 'pull request (comment on diff line)' || (github.event.issue.pull_request && 'pull request' || 'issue') }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          prompt_file="$(mktemp)"
+          {
+            printf '%s\n' "Ты — агент в GitHub-репозитории ${GITHUB_REPOSITORY} («Календарь звонков», продолжение первого проекта)."
+            printf '%s\n' "Ты работаешь в GitHub Actions по команде доверенного участника репозитория."
+            printf '%s\n' ""
+            printf '%s\n' "Контекст:"
+            printf '%s\n' "- Событие: ${EVENT_NAME}"
+            printf '%s\n' "- Объект: ${TARGET_KIND} #${TARGET_NUMBER} «${TARGET_TITLE}»"
+            printf '%s\n' "- Автор комментария: ${COMMENT_AUTHOR}"
+            printf '%s\n' "- Текст комментария:"
+            printf '%s\n' "---"
+            printf '%s\n' "${COMMENT_BODY}"
+            printf '%s\n' "---"
+            printf '%s\n' ""
+            printf '%s\n' "Правила работы:"
+            printf '%s\n' "1. Прочитай AGENTS.md и docs/agents/ — правила проекта, трекер issue, список скиллов."
+            printf '%s\n' "2. Выполни указание из комментария: /oc или /opencode означает «выполни задачу из комментария»."
+            printf '%s\n' "3. Прочитай объект через gh CLI (GH_TOKEN уже задан в окружении)."
+            printf '%s\n' "4. Опубликуй ответ комментарием к объекту через gh CLI (gh issue comment или gh pr comment)."
+            printf '%s\n' "5. Задавать вопросы нельзя — на раннере некому ответить. Делай разумные допущения и фиксируй их в ответе."
+            printf '%s\n' "6. Скиллы установлены в ~/.agents/skills — используй их по имени (to-spec, to-tickets, implement-spec, pr, code-review и другие)."
+            printf '%s\n' '7. Если задача требует изменения кода: перед пушем запусти make check; создай ветку, закоммить по Conventional Commits, запуши ветку и создай pull request командой GH_TOKEN="$AGENT_GITHUB_TOKEN" gh pr create.'
+          } > "$prompt_file"
+          opencode run --standalone --auto --archived --model opencode/deepseek-v4.1-flash "$(cat "$prompt_file")"

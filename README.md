@@ -96,6 +96,38 @@ make lint    # gofmt + oxlint
 Инструкции для агентов и настройки скиллов — в `AGENTS.md`, `docs/agents/`
 и `.agents/skills/`.
 
+## Агент в GitHub
+
+Воркфлоу `.github/workflows/opencode.yml` подключает к репозиторию агента
+OpenCode: он запускается в GitHub Actions и отвечает на команды в комментариях
+к issue и pull request.
+
+- **События:** `issue_comment` и `pull_request_review_comment`,
+  `types: [created]` (правка комментария не вызывает повторный запуск).
+- **Команды вызова:** `/oc` и `/opencode` в тексте комментария — набор команд
+  задаётся условием `if` воркфлоу.
+- **Кто может вызывать:** только доверенные участники (список логинов
+  `sharkmi`); комментарии ботов, включая собственные сообщения агента,
+  игнорируются.
+- **Модель:** `opencode/deepseek-v4.1-flash` (OpenCode CLI 2.5.1, версия
+  закреплена; ключ лежит в секрете `OPENCODE_API_KEY`).
+- **Назначение:** агент читает задачу из комментария, использует скиллы проекта
+  (`to-spec`, `to-tickets`, `implement-spec`, `pr`, `code-review`, …),
+  публикует ответы комментариями и может готовить изменения кода pull request.
+  Вопросы запрещены (на раннере некому ответить); решения принимает человек.
+- **Токены:** комментарии и issue публикуются через `GITHUB_TOKEN` (события от
+  него не запускают воркфлоу — агент не отвечает на себя); ветка и pull request
+  идут через fine-grained токен `AGENT_GITHUB_TOKEN` (права только на Contents
+  и Pull requests), поэтому на PR агента автоматически запускается CI.
+- **Ограничения:** `timeout-minutes: 15` у задания, параллельные запуски
+  ограничены по номеру issue или PR (`concurrency`).
+- **Где смотреть результаты:** комментарии в issue и pull request, логи прогонов
+  — Actions → opencode.
+
+Секреты репозитория (Settings → Secrets and variables → Actions):
+`OPENCODE_API_KEY` (ключ модели) и `AGENT_GITHUB_TOKEN` (fine-grained токен для
+веток и PR).
+
 ---
 
 <details>
