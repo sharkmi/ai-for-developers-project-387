@@ -85,7 +85,7 @@ test('основной сценарий бронирования: гость у�
 
   // Владелец видит встречу и Комментарий Гостя в её карточке (все типы в одном списке).
   await openUpcoming(page)
-  const card = page.locator('li.booking', { hasText: 'Иван' })
+  const card = page.locator('li.booking', { hasText: title })
   await expect(card.getByText(title)).toBeVisible()
   await expect(card.getByText('ivan@example.com')).toBeVisible()
   await expect(card.getByText('Комментарий', { exact: true })).toBeVisible()
@@ -108,7 +108,7 @@ test('соседний сценарий: Бронь без Комментари�
   })
 
   await openUpcoming(page)
-  const card = page.locator('li.booking', { hasText: 'Пётр' })
+  const card = page.locator('li.booking', { hasText: title })
   await expect(card.getByText(title)).toBeVisible()
   await expect(card.getByText('petr@example.com')).toBeVisible()
   await expect(card.getByText(/^Слот:/)).toBeVisible()
@@ -131,7 +131,7 @@ test('негативный сценарий: Комментарий из одн�
   })
 
   await openUpcoming(page)
-  const card = page.locator('li.booking', { hasText: 'Мария' })
+  const card = page.locator('li.booking', { hasText: title })
   await expect(card.getByText(title)).toBeVisible()
   await expect(card.getByText('maria@example.com')).toBeVisible()
   // Пробельный Комментарий не превращается в видимую тему.
