@@ -1,0 +1,123 @@
+# Независимое авторевью: агент-ревьюер читает diff PR, результаты CI и связанный
+# issue/спецификацию, и оставляет замечания. Ревьюер не меняет код и не мержит PR
+# — решение принимает человек. Критерии ревью — в REVIEW.md (передаются в запросе).
+# Описание (события, права, тайм-аут, отмена) — в README.md.
+name: review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# Отмена устаревшего ревью того же PR: новый push в ветку отменяет предыдущий
+# прогон ревьюера, чтобы ревью не гналось за каждым коммитом одновременно.
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Ограниченные права: код — только чтение; исходный issue и подтверждение плана —
+# чтение; результаты CI — чтение; комментарий PR — запись. Запись файлов и изменение
+# PR ограничены настройками агента (см. OPENCODE_CONFIG_CONTENT ниже).
+permissions:
+  contents: read
+  issues: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: write
+
+jobs:
+  review:
+    # Репозиторий публичный: PR может открыть кто угодно, а запуск ревьюера тратит
+    # наши токены. Ревьюятся только PR доверенных авторов (список логинов sharkmi)
+    # из веток этого репозитория; PR из недоверенных fork не получают ключ модели
+    # (и не запускаются через pull_request_target с исполнением кода из PR).
+    if: >-
+      github.event.pull_request.user.type != 'Bot' &&
+      contains(fromJson('["sharkmi"]'), github.event.pull_request.user.login) &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # Модель может тратить на ревью PR несколько минут — задаём тайм-аут с запасом.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Явно head SHA PR: проверяем версию автора, а не временный merge-коммит.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+
+      - name: Install OpenCode CLI
+        # Версия закреплена: без закрепления любой выпуск OpenCode меняет
+        # поведение у всего потока сразу.
+        run: npm install --global @opencode/cli@2.5.1
+
+      - name: Install skills
+        run: npx --yes skills@latest add mattpocock/skills --skill '*' --agent opencode --global --yes
+
+      - name: Run the reviewer
+        id: review
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # Ревьюеру некому ответить на вопрос, и он не должен менять код: вопросы
+          # и правки запрещены, в оболочке — только чтение (см. правила ниже).
+          # Составные команды с | OpenCode проверяет по частям, поэтому в запросе
+          # ревьюеру заданы команды без конвейеров.
+          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"bash","resource":"*","effect":"deny"},{"action":"bash","resource":"gh pr view*","effect":"allow"},{"action":"bash","resource":"gh pr diff*","effect":"allow"},{"action":"bash","resource":"gh pr checks*","effect":"allow"},{"action":"bash","resource":"gh issue view*","effect":"allow"},{"action":"bash","resource":"gh run view*","effect":"allow"},{"action":"bash","resource":"gh api*","effect":"allow"},{"action":"bash","resource":"git diff*","effect":"allow"},{"action":"bash","resource":"git log*","effect":"allow"},{"action":"bash","resource":"git show*","effect":"allow"},{"action":"bash","resource":"git status*","effect":"allow"},{"action":"bash","resource":"cat*","effect":"allow"}]}'
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REVIEW_FILE: review-output.txt
+          OUTPUT_JSON: opencode-review.json
+        run: |
+          set -euo pipefail
+          # Фиксируем фактический head SHA, на котором работает ревьюер.
+          git rev-parse HEAD > checked-out-sha.txt
+          prompt_file="$(mktemp)"
+          {
+            printf '%s\n' "Ты — независимый ревьюер кода в GitHub-репозитории ${GITHUB_REPOSITORY} («Календарь звонков», продолжение первого проекта)."
+            printf '%s\n' "Ты работаешь в GitHub Actions на событии pull_request и ревьюишь изменения PR, не меняя код."
+            printf '%s\n' ""
+            printf '%s\n' "Контекст PR:"
+            printf '%s\n' "- PR #${PR_NUMBER} «${PR_TITLE}»"
+            printf '%s\n' "- head SHA: ${PR_HEAD_SHA}; base SHA: ${PR_BASE_SHA}"
+            printf '%s\n' "- Фактический checkout (git rev-parse HEAD): $(cat checked-out-sha.txt)"
+            printf '%s\n' ""
+            printf '%s\n' "Критерии ревью (из REVIEW.md):"
+            printf '%s\n' "---"
+            cat REVIEW.md
+            printf '%s\n' "---"
+            printf '%s\n' ""
+            printf '%s\n' "Задача:"
+            printf '%s\n' "1. Прочитай изменения: git diff ${PR_BASE_SHA}...${PR_HEAD_SHA} (или git diff HEAD~...HEAD), git log, git show. Команды без конвейеров (|)."
+            printf '%s\n' "2. Прочитай связанный issue и спецификацию по ссылкам из описания PR через gh issue view (GH_TOKEN уже задан)."
+            printf '%s\n' "3. Сверься с результатами CI: gh pr checks ${PR_NUMBER}."
+            printf '%s\n' "4. По критериям REVIEW.md найди подтверждённые дефекты. Каждое замечание: файл, строка, условие ошибки, последствие."
+            printf '%s\n' "5. Если подтверждённых дефектов нет — скажи об этом прямо; не выдумывай замечания. Вывод линтера не дублируй."
+            printf '%s\n' "6. Ничего не меняй в репозитории, не создавай ветку/PR, не публикуй комментарии сам — только выведи итоговый текст ревью."
+            printf '%s\n' "7. Задавать вопросы нельзя — на раннере некому ответить. Делай разумные допущения и фиксируй их в тексте ревью."
+            printf '%s\n' ""
+            printf '%s\n' "Выведи только итоговый текст ревью (markdown), без пояснений о своих действиях."
+          } > "$prompt_file"
+          opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$prompt_file")" > "$OUTPUT_JSON"
+          # Итоговый текст — последний элемент с type: "text".
+          jq -r '[.. | objects | select(.type? == "text") | .text? | select(type == "string")] | last // empty' "$OUTPUT_JSON" > "$REVIEW_FILE" || true
+
+      - name: Publish the review
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_FILE: review-output.txt
+        run: |
+          set -euo pipefail
+          if [ -s "$REVIEW_FILE" ]; then
+            gh pr comment "$PR_NUMBER" --body-file "$REVIEW_FILE"
+          else
+            gh pr comment "$PR_NUMBER" --body "Ревьюер не вернул текст (см. логи прогона). Подтверждённых дефектов не зафиксировано или сбой разбора ответа."
+          fi

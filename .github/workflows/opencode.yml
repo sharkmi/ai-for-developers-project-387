@@ -45,23 +45,69 @@ jobs:
           token: ${{ secrets.AGENT_GITHUB_TOKEN }}
           fetch-depth: 0
 
+      # Бюджет запусков на PR проверяется ДО вызова модели. Счётчик — команды /oc
+      # и /opencode доверенных авторов в этом PR (общие комментарии и комментарии
+      # к строкам diff). Токен агента не имеет прав на удаление чужих комментариев
+      # и не может перезаписать этот счётчик; состояние сохраняется между запусками.
+      - name: Check PR budget
+        id: budget
+        if: github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event_name == 'pull_request_review_comment' && github.event.pull_request.number || github.event.issue.number }}
+          BUDGET: "3"
+        run: |
+          set -euo pipefail
+          # Each matching comment prints its id on a separate line; wc -l counts
+          # them across all pages. The agent's token cannot delete other people's
+          # comments, so this counter is not rewritten between runs.
+          general=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --jq '.[] | select(.user.login == "sharkmi") | select((.body // "") | test("/oc|/opencode")) | .id' | wc -l)
+          review=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/comments" --jq '.[] | select(.user.login == "sharkmi") | select((.body // "") | test("/oc|/opencode")) | .id' | wc -l)
+          count=$((general + review))
+          echo "count=${count}" >> "$GITHUB_OUTPUT"
+          if [ "${count}" -gt "${BUDGET}" ]; then
+            echo "exhausted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exhausted=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # При исчерпании бюджета публикуется причина, последний SHA и ссылка на логи
+      # со статусом «нужен человек»; вызов модели не выполняется. Это отдельный шаг
+      # без модели, у него есть время после остановки агента.
+      - name: Publish budget exhaustion
+        if: steps.budget.outputs.exhausted == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event_name == 'pull_request_review_comment' && github.event.pull_request.number || github.event.issue.number }}
+          COUNT: ${{ steps.budget.outputs.count }}
+          BUDGET: "3"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          head_sha=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha')
+          gh pr comment "$PR_NUMBER" --body "limit_exhausted: бюджет ${BUDGET} запусков агента на PR исчерпан (команд /oc: ${COUNT}). Вызов модели пропущен — нужен человек. Последний SHA: ${head_sha}. Логи: ${RUN_URL}"
+
       - name: Setup Node
+        if: steps.budget.outputs.exhausted != 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
 
       - name: Install OpenCode CLI
+        if: steps.budget.outputs.exhausted != 'true'
         # Версия закреплена: без закрепления любой выпуск OpenCode меняет
         # поведение у всего потока сразу.
         run: npm install --global @opencode/cli@2.5.1
 
       - name: Install skills
+        if: steps.budget.outputs.exhausted != 'true'
         # Скиллы первого проекта ставятся в ~/.agents/skills — OpenCode 2
         # загружает их по имени. Настройки трекера (docs/agents/) и правила
         # (AGENTS.md) сохраняются вместе с кодом.
         run: npx --yes skills@latest add mattpocock/skills --skill '*' --agent opencode --global --yes
 
       - name: Run the agent
+        if: steps.budget.outputs.exhausted != 'true'
         env:
           # Комментарии и issue агент публикует через GITHUB_TOKEN: команды gh,
           # которыми скиллы публикуют спецификацию и тикеты, идут через него же.
