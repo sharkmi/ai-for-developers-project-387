@@ -1,0 +1,138 @@
+# Браузерная проверка работающей версии PR (шаг 4: «Проверка работающей версии»).
+#
+# Отличие от quality-gates: тот гоняет make check на временном merge-коммите
+# события pull_request, а это задание проверяет версию автора — чекаутит head SHA
+# PR (на событии pull_request это явный github.event.pull_request.head.sha),
+# пишет фактический результат git rev-parse HEAD и сохраняет Playwright trace
+# вместе с SHA и результатом в артефакт Actions. Человек перед мержем сверяет
+# SHA артефакта с текущим head PR и открывает trace.
+#
+# Секрет модели не нужен: это read-only браузерная проверка. Действия закреплены
+# по коммит-SHA, как в других воркфлоу репозитория.
+name: browser-check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  # Ручной прогон: можно указать номер PR, и проверка возьмёт его head SHA
+  # (например, повторная проверка версии перед мержем). Без номера — ветка
+  # запуска (github.sha).
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Номер PR, чей head SHA проверять (пусто — ветка запуска)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# Параллельные проверки одного PR отменяются: актуален только последний head.
+concurrency:
+  group: browser-check-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-check:
+    name: Браузерная проверка head SHA
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Определить head SHA для проверки
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.inputs.pr_number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PR_HEAD_SHA" ]; then
+            sha="$PR_HEAD_SHA"
+            echo "Источник: событие pull_request, head.sha"
+          elif [ -n "$PR_NUMBER" ]; then
+            sha="$(gh api "repos/${{ github.repository }}/pulls/$PR_NUMBER" --jq '.head.sha')"
+            echo "Источник: workflow_dispatch, pr_number=$PR_NUMBER"
+          else
+            sha="${{ github.sha }}"
+            echo "Источник: ветка запуска (github.sha)"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Определённый SHA: $sha"
+
+      - name: Чекаут head SHA PR
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Явно версия автора (head PR), а не временный merge-коммит.
+          ref: ${{ steps.resolve.outputs.sha }}
+          # Полная история — чтобы конкретный SHA гарантированно был доступен.
+          fetch-depth: 0
+
+      - name: Записать фактический HEAD
+        id: head
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          echo "sha=${head_sha}" >> "$GITHUB_OUTPUT"
+          echo "Проверяемый HEAD: ${head_sha}"
+          # Свидетельство в лог: какой коммит на самом деле протестирован.
+          git log -1 --oneline
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - name: Установка инструментов (версии из mise.toml)
+        run: mise install
+
+      - name: Установка зависимостей фронтенда
+        run: cd web && npm ci
+
+      - name: Установка браузера Chromium
+        run: cd web && npx playwright install chromium
+
+      - name: Браузерный e2e (основной и соседний сценарии) с trace
+        id: e2e
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cd web
+          # --trace on: запись trace включена явно и сохраняется даже для
+          # успешных тестов (по умолчанию trace пишется только при повторе).
+          npx playwright test --trace on --reporter=list
+
+      - name: Собрать отчёт о проверке (SHA + результат)
+        if: always()
+        run: |
+          set -euo pipefail
+          head_sha="${{ steps.head.outputs.sha }}"
+          if [ "${{ steps.e2e.outcome }}" = "success" ]; then
+            result="passed"
+          else
+            result="failed"
+          fi
+          {
+            echo "HEAD_SHA=${head_sha}"
+            echo "SHORT_SHA=${head_sha:0:9}"
+            echo "RESULT=${result}"
+            echo "EVENT=${{ github.event_name }}"
+            echo "PR=${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
+            echo "RUN_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "CHECKED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > browser-check-result.txt
+          cat browser-check-result.txt
+
+      - name: Загрузить артефакт (trace + SHA + результат)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browser-check-${{ steps.head.outputs.sha }}
+          path: |
+            browser-check-result.txt
+            web/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Провалить задание, если e2e не прошёл
+        if: steps.e2e.outcome == 'failure'
+        run: |
+          echo "Браузерная проверка head SHA провалена — см. артефакт browser-check-*."
+          exit 1
