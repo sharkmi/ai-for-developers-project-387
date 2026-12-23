@@ -1,0 +1,124 @@
+# Регулярный аудит приложения по расписанию (шаг 5).
+#
+# Обычный шаг воркфлоу собирает данные о работающем приложении (APP_URL —
+# переменная репозитория), агент разбирает отчёт и по каждой НОВОЙ находке
+# создаёт отдельную задачу (issue), предварительно поиске дубликаты. Если
+# находок нет — агент фиксирует это. Отчёт сохраняется артефактом и не
+# коммитится.
+#
+# Расписание: ежедневно в 05:00 UTC (08:00 по Москве — UTC+3). Частота не
+# выше одного запуска в сутки. workflow_dispatch — ручной прогон из основной
+# ветки (для сдачи достаточно успешного ручного запуска).
+#
+# Права соответствуют операциям: агент только создаёт issue (issues: write) и
+# читает код (contents: read); токен AGENT_GITHUB_TOKEN (правка кода/PR) не
+# нужен. Issue публикуется через gh с GITHUB_TOKEN (GH_TOKEN).
+name: audit
+
+on:
+  schedule:
+    # Ежедневно в 05:00 UTC = 08:00 по Москве (UTC+3).
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+    inputs:
+      demo_finding:
+        description: >-
+          Учебная находка для демонстрации создания issue (пусто — только
+          реальная проверка приложения). Явно помечается как учебная.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+# Параллельные аудиты ограничены: один аудит за раз (группа по воркфлоу),
+# запущенный аудит не отменяем.
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Аудит приложения
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Чекаут
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Сбор данных о приложении (отчёт)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DEMO_FINDING: ${{ github.event.inputs.demo_finding }}
+        run: |
+          set -euo pipefail
+          {
+            echo "# Отчёт аудита приложения «Календарь звонков»"
+            echo
+            echo "- Дата (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- APP_URL: ${APP_URL}"
+            echo "- Прогон: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "## Проверка доступности"
+            if [ -z "${APP_URL}" ]; then
+              echo "- ОШИБКА: переменная репозитория APP_URL не задана."
+            else
+              health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${APP_URL}/health" || echo 000)"
+              echo "- GET /health → HTTP ${health} (ожидается 200, тело {\"status\":\"ok\"})"
+              page="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${APP_URL}/" || echo 000)"
+              echo "- GET / → HTTP ${page} (ожидается 200)"
+            fi
+            if [ -n "${DEMO_FINDING}" ]; then
+              echo
+              echo "## Учебная находка (демонстрация аудита, НЕ подтверждённый дефект приложения)"
+              echo "${DEMO_FINDING}"
+            fi
+          } > audit-report.md
+          echo "=== Отчёт аудита ==="
+          cat audit-report.md
+
+      - name: Сохранить отчёт артефактом
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: audit-report
+          path: audit-report.md
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Аудит агентом (анализ отчёта + issue по новой находке)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # Issue агент публикует через gh с GITHUB_TOKEN (события от него не
+          # запускают воркфлоу — новая задача остаётся входящим обращением).
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Версия CLI закреплена (как в opencode.yml): без закрепления любой
+          # выпуск меняет поведение у всего потока сразу.
+          npm install --global @opencode/cli@2.5.1
+          prompt_file="$(mktemp)"
+          {
+            printf '%s\n' "Ты — агент регулярного аудита в GitHub-репозитории ${REPO} («Календарь звонков», продолжение первого проекта)."
+            printf '%s\n' "Задача: проанализировать отчёт аудита ниже, выделить конкретные находки и по каждой НОВОЙ находке создать отдельную задачу (issue), предварительно поиске дубликаты. Если находок нет — зафиксировать это."
+            printf '%s\n' ""
+            printf '%s\n' "Отчёт аудита:"
+            printf '%s\n' "---"
+            cat audit-report.md
+            printf '%s\n' "---"
+            printf '%s\n' ""
+            printf '%s\n' "Правила:"
+            printf '%s\n' "1. Находка — конкретная проблема приложения из отчёта (например, /health не 200, ошибка главной страницы, или явно помеченная учебная находка)."
+            printf '%s\n' "2. Для каждой находки:"
+            printf '%s\n' "   - Поищи уже существующую задачу по той же проблеме: gh issue list --repo ${REPO} --state open --search \"<ключевая фраза или маркер находки>\" --limit 20."
+            printf '%s\n' "   - Если подходящая задача уже есть и новых сведений нет — НЕ создавай дубликат и НЕ оставляй одинаковый комментарий; укажи в ответе, что находка уже известна (её номер)."
+            printf '%s\n' "   - Если задачи нет — создай issue: gh issue create --repo ${REPO} --title \"<краткая проблема>\" --body \"<описание: проблема, предлагаемое действие, ссылка на прогон ${RUN_URL}>\"."
+            printf '%s\n' "   - Учебную находку (раздел «Учебная находка» в отчёте) помечай как учебную: префикс «[учебный]» в заголовке и в теле укажи, что это демонстрация аудита, а не подтверждённый дефект приложения."
+            printf '%s\n' "3. Если находок нет вообще — в итоговом ответе чётко напиши «Находок нет» и приложи ссылку на прогон ${RUN_URL}."
+            printf '%s\n' "4. Код и файлы репозитория не меняй — только чтение и создание issue через gh (GH_TOKEN уже в окружении)."
+            printf '%s\n' "5. Итоговый текст твоего ответа — это публикуемый вывод аудита: укажи находку(и) или их отсутствие и ссылку на прогон ${RUN_URL}."
+          } > "$prompt_file"
+          opencode run --standalone --auto --archived --model opencode/deepseek-v4.1-flash "$(cat "$prompt_file")"
