@@ -1,0 +1,23 @@
+# release-please: автоматически готовит release-PR по Conventional Commits.
+# Запускается на push в main; экшен закреплён по SHA (конвенция проекта — AGENTS.md).
+name: release-please
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    name: Release PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          release-type: simple
+          token: ${{ secrets.GITHUB_TOKEN }}

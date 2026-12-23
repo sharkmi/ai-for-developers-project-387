@@ -1,0 +1,30 @@
+# Тулчейн проекта: разработчики и CI используют одни и те же версии.
+# Установка: mise install. Задачи: mise run check / mise run fix.
+[tools]
+go = "1.27.5"
+node = "26.13.1"
+"aqua:golangci/golangci-lint" = "2.16.0"
+"aqua:crate-ci/typos" = "1.53.0"
+"aqua:jdx/hk" = "2.18.0"
+betterleaks = "2.0.3"
+
+[tasks.check]
+description = "Все проверки: линтеры, типы, тесты, секреты, орфография"
+run = [
+  "golangci-lint run",
+  "cd web && npm run lint",
+  "cd web && npm run typecheck",
+  "cd web && npm run test",
+  "cd contracts && npm run compile",
+  "go test ./...",
+  "typos",
+  "betterleaks git .",
+]
+
+[tasks.fix]
+description = "Безопасные автофиксы: форматирование и правки линтеров"
+run = [
+  "golangci-lint fmt",
+  "golangci-lint run --fix",
+  "cd web && npm run lint -- --fix",
+]

@@ -1,0 +1,32 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+// Быстрые проверки изменённых файлов (уровень commit-хука).
+// Верхний `steps` hk подставляет в хуки check, fix и pre-commit.
+// Версии инструментов закреплены в mise.toml, хуки ставятся через `make hooks`.
+steps {
+  ["betterleaks"] = (Builtins.betterleaks) {
+    // Секреты в добавленных строках индекса (staged), а не во всех файлах.
+    scan = "staged"
+  }
+  ["typos"] = Builtins.typos
+  ["golangci-lint-fmt"] = Builtins.golangci_lint_fmt
+  ["golangci-lint"] = Builtins.golangci_lint
+  ["oxlint"] {
+    // oxlint живёт в web/node_modules, поэтому запускаем npm-скрипт проекта.
+    glob = List("web/src/**/*.ts", "web/src/**/*.tsx")
+    check = "npm --prefix web run lint"
+  }
+}
+
+// Уровень push: все проверки проекта. CI (.github/workflows/quality-gates.yml)
+// запускает ту же команду `make check`, поэтому хук и CI не расходятся.
+hooks {
+  ["pre-push"] {
+    steps {
+      ["check"] {
+        check = "make check"
+      }
+    }
+  }
+}

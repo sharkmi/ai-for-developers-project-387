@@ -1,0 +1,341 @@
+openapi: 3.0.0
+info:
+  title: Календарь звонков API
+  version: 0.0.0
+tags: []
+paths:
+  /api/bookings:
+    post:
+      operationId: Bookings_create
+      description: 'Бронирование слота: имя и email обязательны, комментарий необязателен; пересечение времени с существующей бронью — 409'
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingResponse'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+  /api/bookings/upcoming:
+    get:
+      operationId: UpcomingBookings_list
+      description: Предстоящие брони всех типов в одном списке; статус вычисляется при чтении
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/UpcomingBookingsResponse'
+                  - $ref: '#/components/schemas/ErrorResponse'
+  /api/meeting-types:
+    get:
+      operationId: MeetingTypes_list
+      description: 'Публичный список типов встреч: название, описание, длительность'
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/MeetingTypeListResponse'
+                  - $ref: '#/components/schemas/ErrorResponse'
+    post:
+      operationId: MeetingTypes_create
+      description: Создание типа встречи (разделы Владельца, без входа)
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeetingTypeResponse'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetingTypeRequest'
+  /api/slots:
+    get:
+      operationId: Slots_grid
+      description: 'Сетка слотов дня Владельца для типа встречи: рабочие часы 09:00–18:00, шаг стартов 30 минут, длительность слота — у типа; статусы с учётом пересечений. День — из окна записи [сегодня, сегодня + 13]'
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+          explode: false
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/SlotsResponse'
+                  - $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    Booking:
+      type: object
+      required:
+        - id
+        - meetingTypeId
+        - guestName
+        - guestEmail
+        - comment
+        - start
+        - createdAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        meetingTypeId:
+          type: string
+          description: Идентификатор типа встречи, на который оформлена бронь
+        guestName:
+          type: string
+          description: Имя Гостя
+        guestEmail:
+          type: string
+          description: Email Гостя
+        comment:
+          type: string
+          description: Комментарий Гостя (необязательный)
+        start:
+          type: string
+          format: date-time
+          description: Момент начала брони, RFC3339 в UTC
+        createdAt:
+          type: string
+          format: date-time
+          description: Момент создания брони, RFC3339
+      description: 'Бронь: запись Гостя на слот выбранного типа встречи'
+    BookingRequest:
+      type: object
+      required:
+        - date
+        - start
+        - meetingTypeId
+        - name
+        - email
+      properties:
+        date:
+          type: string
+          format: date
+          description: День Владельца (YYYY-MM-DD) из окна записи [сегодня, сегодня + 13]
+        start:
+          type: string
+          format: date-time
+          description: Момент начала слота, RFC3339
+        meetingTypeId:
+          type: string
+        name:
+          type: string
+          description: Имя Гостя (обязательное)
+        email:
+          type: string
+          description: Email Гостя (обязательный)
+        comment:
+          type: string
+          description: Комментарий Гостя (необязательный)
+      description: 'Запрос на бронирование: день Владельца из окна записи, момент начала слота, тип встречи, обязательные имя и email Гостя, необязательный комментарий'
+    BookingResponse:
+      type: object
+      required:
+        - booking
+      properties:
+        booking:
+          $ref: '#/components/schemas/Booking'
+    BookingStatus:
+      type: string
+      enum:
+        - upcoming
+        - completed
+      description: 'Статус брони: вычисляется при чтении, не хранится (ADR 0005: отмены нет)'
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Сообщение об ошибке на русском языке
+      description: 'Ошибка: тело ответа об ошибке (400/409/500)'
+    MeetingType:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - durationMinutes
+      properties:
+        id:
+          type: string
+          description: Идентификатор типа встречи (задаётся Владельцем, уникален); используется в публичной ссылке
+        title:
+          type: string
+          description: Название звонка
+        description:
+          type: string
+          description: Описание звонка
+        durationMinutes:
+          type: integer
+          format: int32
+          description: Длительность звонка в минутах; определяет размер слота
+      description: 'Тип встречи: публичное описание звонка, созданный Владельцем'
+    MeetingTypeListResponse:
+      type: object
+      required:
+        - meetingTypes
+      properties:
+        meetingTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/MeetingType'
+    MeetingTypeRequest:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - durationMinutes
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        durationMinutes:
+          type: integer
+          format: int32
+      description: Запрос на создание типа встречи (разделы Владельца, без входа)
+    MeetingTypeResponse:
+      type: object
+      required:
+        - meetingType
+      properties:
+        meetingType:
+          $ref: '#/components/schemas/MeetingType'
+    OwnerBooking:
+      type: object
+      required:
+        - id
+        - meetingTypeId
+        - guestName
+        - guestEmail
+        - comment
+        - start
+        - createdAt
+        - meetingType
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        meetingTypeId:
+          type: string
+          description: Идентификатор типа встречи, на который оформлена бронь
+        guestName:
+          type: string
+          description: Имя Гостя
+        guestEmail:
+          type: string
+          description: Email Гостя
+        comment:
+          type: string
+          description: Комментарий Гостя (необязательный)
+        start:
+          type: string
+          format: date-time
+          description: Момент начала брони, RFC3339 в UTC
+        createdAt:
+          type: string
+          format: date-time
+          description: Момент создания брони, RFC3339
+        meetingType:
+          $ref: '#/components/schemas/MeetingType'
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+      description: 'Бронь из списка Владельца: дополнена Типом встречи и статусом, вычисляемыми при чтении'
+    Slot:
+      type: object
+      required:
+        - start
+        - end
+        - status
+      properties:
+        start:
+          type: string
+          format: date-time
+          description: Момент начала слота, RFC3339 в UTC
+        end:
+          type: string
+          format: date-time
+          description: Момент конца слота, RFC3339 в UTC
+        status:
+          $ref: '#/components/schemas/SlotStatus'
+      description: 'Слот: момент начала и конец — RFC3339 в UTC; статус с учётом пересечений'
+    SlotStatus:
+      type: string
+      enum:
+        - available
+        - taken
+      description: 'Состояние слота: свободен или занят бронью'
+    SlotsResponse:
+      type: object
+      required:
+        - slots
+        - timeZone
+      properties:
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/Slot'
+        timeZone:
+          type: string
+          description: IANA-пояс Владельца (рабочие часы заданы в нём)
+      description: Сетка слотов дня и часовой пояс Владельца, в котором заданы рабочие часы
+    UpcomingBookingsResponse:
+      type: object
+      required:
+        - bookings
+      properties:
+        bookings:
+          type: array
+          items:
+            $ref: '#/components/schemas/OwnerBooking'
+          description: Предстоящие брони всех типов в одном списке, отсортированном по моменту начала

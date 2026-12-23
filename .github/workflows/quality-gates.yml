@@ -1,0 +1,64 @@
+# Гейты качества: тот же `make check`, что и у разработчиков (mise.toml + Makefile).
+# Действия закреплены по коммит-SHA (не по тегу).
+name: quality-gates
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    # Еженедельно: новая рекомендация в базе уязвимостей должна ронять сборку
+    # даже без изменений в коде.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Все проверки
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # полная история нужна betterleaks для сканирования коммитов
+          fetch-depth: 0
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - name: Установка инструментов (версии из mise.toml)
+        run: mise install
+
+      - name: Установка зависимостей фронтенда
+        run: cd web && npm ci
+
+      - name: Установка зависимостей контрактов TypeSpec
+        run: cd contracts && npm ci
+
+      - name: make check
+        run: make check
+
+      # Генерируемые артефакты закоммичены (golden-файлы): CI перегенерирует их
+      # из контракта и падает, если закоммичленная версия устарела.
+      - name: Генерация артефактов контракта (повтор генерации)
+        run: make generate
+
+      - name: Артефакты контракта не устарели
+        run: git diff --exit-code -- contracts/tsp-output web/src/api/schema.d.ts
+
+  vuln:
+    name: Уязвимости Go (по расписанию)
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - name: make vuln
+        run: make vuln

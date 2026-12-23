@@ -1,0 +1,4 @@
+node_modules
+
+# ВНИМАНИЕ: tsp-output не игнорируется — сгенерированный openapi.yaml хранится
+# в репозитории как golden-файл контракта (компиляция: npm run compile).

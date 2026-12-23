@@ -1,0 +1,24 @@
+# golangci-lint v2: единый раннер линтеров и форматирования Go.
+# Версия закреплена в mise.toml. Запуск: golangci-lint run (или mise run check).
+version: "2"
+
+linters:
+  # Стандартный набор v2: errcheck, govet, ineffassign, staticcheck, unused.
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        domain-core:
+          files:
+            - "**/internal/domain/**"
+          deny:
+            - pkg: github.com/sharkmi/ai-for-developers-project-387/internal/api
+              desc: "internal/domain — чистое ядро: не зависит от слоя API"
+            - pkg: github.com/sharkmi/ai-for-developers-project-387/internal/storage
+              desc: "internal/domain — чистое ядро: не зависит от слоя хранения"
+
+formatters:
+  # gofmt — существующий стандарт проекта (не переходим на gofumpt).
+  enable:
+    - gofmt
