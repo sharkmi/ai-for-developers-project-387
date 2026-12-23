@@ -139,7 +139,7 @@ test('негативный сценарий: Комментарий из одн�
   await expect(card.locator('.booking-comment')).toHaveCount(0)
 })
 
-test('граничный случай: длинный Комментарий без пробелов не ломает карточку', async ({
+test('граничный случай: длинный Комментарий без пробелов не ломает карточку и список', async ({
   page,
 }) => {
   const title = `Знакомство ${uniqueSuffix()}`
@@ -161,8 +161,11 @@ test('граничный случай: длинный Комментарий б�
 
   const commentText = card.locator('.booking-comment-text')
   await expect(commentText).toBeVisible()
-  await expect(commentText).toHaveCSS('overflow-wrap', 'anywhere')
   expect(await commentText.textContent()).toBe(longComment)
-  // Карточка не расширяется за пределы списка из-за длинного Комментария.
+  // Проверяем поведение (нет горизонтального переполнения), а не конкретный
+  // способ переноса длинных строк: подойдёт любой CSS-вариант, который
+  // удерживает содержимое внутри карточки и списка.
   expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const list = page.locator('ul.bookings')
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
